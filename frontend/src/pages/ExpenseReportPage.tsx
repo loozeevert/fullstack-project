@@ -1,3 +1,4 @@
+// страница авансового отчёта с формой добавления расходов и таблицей чеков
 import React, { useEffect, useState } from 'react';
 import {
   Card,
@@ -12,11 +13,15 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
+// импорт типов сущности расхода
 import type { ExpenseCategory, ExpenseReceipt } from '../entities/expense/types';
+// импорт фичи добавления расхода из слоя features
 import { AddExpenseForm } from '../features/add-expense/AddExpenseForm';
 
+// допустимые состояния отображения экрана отчёта
 type ReportViewState = 'normal' | 'loading' | 'empty' | 'error';
 
+// словарь читаемых подписей для категорий расходов в таблице
 const categoryLabelMap: Record<ExpenseCategory, string> = {
   FOOD: 'Питание и суточные',
   HOTEL: 'Проживание / Гостиница',
@@ -24,6 +29,7 @@ const categoryLabelMap: Record<ExpenseCategory, string> = {
   OTHER: 'Прочие представительские',
 };
 
+// стартовый пример расхода по командировке SZN-1
 const initialExpenses: ExpenseReceipt[] = [
   {
     id: 'EXP-101',
@@ -37,9 +43,12 @@ const initialExpenses: ExpenseReceipt[] = [
 ];
 
 export const ExpenseReportPage: React.FC = () => {
+  // состояние списка позиций расхода в авансовом отчёте
   const [expenses, setExpenses] = useState<ExpenseReceipt[]>([]);
+  // текущий режим отображения страницы
   const [viewState, setViewState] = useState<ReportViewState>('loading');
 
+  // имитация загрузки данных отчёта с переключением в нужное состояние viewState
   const loadReport = (targetState: ReportViewState = 'normal') => {
     setViewState('loading');
     setTimeout(() => {
@@ -57,10 +66,12 @@ export const ExpenseReportPage: React.FC = () => {
     }, 350);
   };
 
+  // загружаем начальные данные при монтировании страницы
   useEffect(() => {
     loadReport('normal');
   }, []);
 
+  // добавляет новый расход в начало списка и при необходимости выходит из пустого состояния
   const handleAddExpense = (expense: ExpenseReceipt) => {
     setExpenses((prev) => [expense, ...prev]);
     if (viewState === 'empty') {
@@ -68,6 +79,7 @@ export const ExpenseReportPage: React.FC = () => {
     }
   };
 
+  // удаляет позицию по id и переводит экран в 'empty', если чеков больше не осталось
   const handleRemoveExpense = (id: string) => {
     setExpenses((prev) => {
       const next = prev.filter((item) => item.id !== id);
@@ -78,18 +90,21 @@ export const ExpenseReportPage: React.FC = () => {
     });
   };
 
+  // описание столбцов таблицы позиций авансового отчёта
   const columns: ColumnsType<ExpenseReceipt> = [
     { title: 'ID чека', dataIndex: 'id', key: 'id' },
     {
       title: 'Дата',
       dataIndex: 'extractedDate',
       key: 'extractedDate',
+      // выводим прочерк, если дата не указана
       render: (val?: string) => val || '—',
     },
     {
       title: 'Категория',
       dataIndex: 'category',
       key: 'category',
+      // отображаем категорию в виде голубого тега по словарю categoryLabelMap
       render: (cat: ExpenseCategory) => <Tag color="cyan">{categoryLabelMap[cat]}</Tag>,
     },
     { title: 'Назначение / Комментарий', dataIndex: 'description', key: 'description' },
@@ -97,12 +112,14 @@ export const ExpenseReportPage: React.FC = () => {
       title: 'Сумма',
       dataIndex: 'extractedAmount',
       key: 'extractedAmount',
+      // форматируем числовую сумму с разделителями разрядов и знаком рубля
       render: (val?: number) =>
         typeof val === 'number' ? `${val.toLocaleString()} ₽` : '—',
     },
     {
       title: 'Действия',
       key: 'actions',
+      // кнопка удаления конкретной строки расхода из списка
       render: (_: unknown, record: ExpenseReceipt) => (
         <Button
           danger
@@ -116,11 +133,13 @@ export const ExpenseReportPage: React.FC = () => {
     },
   ];
 
+  // итоговая сумма по всем расходам в отчёте
   const totalAmount = expenses.reduce(
     (sum, item) => sum + (item.extractedAmount ?? 0),
     0
   );
 
+  // корневой контейнер страницы с плавным появлением reportFadeIn
   return (
     <div style={{ animation: 'reportFadeIn 0.35s ease' }}>
       <style>{`
@@ -130,6 +149,7 @@ export const ExpenseReportPage: React.FC = () => {
         }
       `}</style>
 
+      {/* шапка страницы: название, подсказка, переключатель состояний и кнопка сброса */}
       <div
         style={{
           display: 'flex',
@@ -147,6 +167,7 @@ export const ExpenseReportPage: React.FC = () => {
         </div>
 
         <Space wrap>
+          {/* переключатель режимов отображения отчёта */}
           <Segmented<ReportViewState>
             value={viewState}
             onChange={(value) => {
@@ -169,12 +190,15 @@ export const ExpenseReportPage: React.FC = () => {
         </Space>
       </div>
 
+      {/* фича добавления расхода: передаём обработчик handleAddExpense */}
       <AddExpenseForm onAddExpense={handleAddExpense} />
 
+      {/* карточка со списком добавленных позиций и общей суммой в заголовке */}
       <Card
         title={`Позиции отчета (итого: ${totalAmount.toLocaleString()} ₽)`}
         style={{ marginTop: 24 }}
       >
+        {/* состояние загрузки */}
         {viewState === 'loading' && (
           <div style={{ textAlign: 'center', padding: 24 }}>
             <Spin size="large" />
@@ -182,6 +206,7 @@ export const ExpenseReportPage: React.FC = () => {
           </div>
         )}
 
+        {/* состояние ошибки */}
         {viewState === 'error' && (
           <Alert
             type="error"
@@ -196,12 +221,14 @@ export const ExpenseReportPage: React.FC = () => {
           />
         )}
 
+        {/* пустое состояние с возможностью восстановить пример */}
         {viewState === 'empty' && (
           <Empty description="В авансовом отчете пока нет добавленных чеков">
             <Button onClick={() => loadReport('normal')}>Восстановить пример</Button>
           </Empty>
         )}
 
+        {/* штатное состояние: таблица расходов */}
         {viewState === 'normal' && (
           <Table
             dataSource={expenses}

@@ -1,3 +1,5 @@
+// главная страница дашборда со сводкой по поездкам, поиском и прогрессом бюджетов
+// (в fsd находится в src/pages/DashboardPage.tsx)
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Card,
@@ -22,13 +24,17 @@ import {
   ReloadOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
+// импорт мок-данных поездок и бюджетов подразделений
 import { mockTrips } from '../entities/trip/mockData';
 import { mockBudgets } from '../entities/department/mockData';
+// импорт типов доменных сущностей
 import type { Trip, TripStatus } from '../entities/trip/types';
 import type { DepartmentBudget } from '../entities/department/types';
 
+// допустимые состояния экрана дашборда для переключения режимов отображения
 type ViewState = 'normal' | 'loading' | 'empty' | 'error';
 
+// словарь соответствия статуса заявки и цвета тега в ant design
 const statusColorMap: Record<TripStatus, string> = {
   DRAFT: 'default',
   PENDING: 'gold',
@@ -38,11 +44,16 @@ const statusColorMap: Record<TripStatus, string> = {
 };
 
 export const DashboardPage: React.FC = () => {
+  // состояние текущего режима экрана (по умолчанию 'loading' до загрузки данных)
   const [viewState, setViewState] = useState<ViewState>('loading');
+  // поисковый запрос для фильтрации таблицы поездок
   const [searchQuery, setSearchQuery] = useState<string>('');
+  // список командировок
   const [trips, setTrips] = useState<Trip[]>([]);
+  // список бюджетов по отделам
   const [budgets, setBudgets] = useState<DepartmentBudget[]>([]);
 
+  // имитация загрузки данных дашборда и перевода экрана в выбранное состояние
   const loadDashboardData = (targetState: ViewState = 'normal') => {
     setViewState('loading');
     setTimeout(() => {
@@ -62,10 +73,12 @@ export const DashboardPage: React.FC = () => {
     }, 500);
   };
 
+  // загружаем начальные данные при монтировании компонента
   useEffect(() => {
     loadDashboardData('normal');
   }, []);
 
+  // фильтруем поездки по строке поиска (цель, город, сотрудник или код заявки)
   const filteredTrips = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     if (!query) return trips;
@@ -78,21 +91,25 @@ export const DashboardPage: React.FC = () => {
     );
   }, [trips, searchQuery]);
 
+  // количество заявок в статусе PENDING или DRAFT
   const activeRequestsCount = useMemo(
     () => trips.filter((t) => t.status === 'PENDING' || t.status === 'DRAFT').length,
     [trips]
   );
 
+  // общая сумма всех авансов по текущему списку поездок
   const totalAdvancesAmount = useMemo(
     () => trips.reduce((acc, t) => acc + t.advanceAmount, 0),
     [trips]
   );
 
+  // количество завершённых поездок (статус COMPLETED)
   const completedTripsCount = useMemo(
     () => trips.filter((t) => t.status === 'COMPLETED').length,
     [trips]
   );
 
+  // описание колонок таблицы поездок
   const columns = [
     { title: 'Код', dataIndex: 'id', key: 'id' },
     { title: 'Цель / Направление', dataIndex: 'title', key: 'title' },
@@ -101,12 +118,14 @@ export const DashboardPage: React.FC = () => {
       title: 'Аванс',
       dataIndex: 'advanceAmount',
       key: 'advanceAmount',
+      // форматируем сумму аванса с разделителями разрядов и знаком рубля
       render: (val: number) => `${val.toLocaleString()} ₽`,
     },
     {
       title: 'Статус',
       dataIndex: 'status',
       key: 'status',
+      // отображаем статус цветным тегом по словарю statusColorMap
       render: (status: TripStatus) => (
         <Tag color={statusColorMap[status] ?? 'blue'}>{status}</Tag>
       ),
@@ -114,7 +133,9 @@ export const DashboardPage: React.FC = () => {
   ];
 
   return (
+    // корневой контейнер с плавной анимацией появления dashboardFadeIn
     <div style={{ animation: 'dashboardFadeIn 0.35s ease' }}>
+      {/* keyframes для плавного появления страницы */}
       <style>{`
         @keyframes dashboardFadeIn {
           from { opacity: 0; transform: translateY(8px); }
@@ -122,12 +143,14 @@ export const DashboardPage: React.FC = () => {
         }
       `}</style>
 
+      {/* верхняя панель: заголовок страницы, переключатель состояний и кнопка обновления */}
       <Row gutter={[16, 16]} align="middle" justify="space-between">
         <Col>
           <h2 style={{ margin: 0 }}>Сводка по путешествиям и бюджету</h2>
         </Col>
         <Col>
           <Space wrap>
+            {/* переключатель состояний normal / loading / empty / error */}
             <Segmented<ViewState>
               value={viewState}
               onChange={(value) => {
@@ -144,6 +167,7 @@ export const DashboardPage: React.FC = () => {
                 { label: 'Ошибка', value: 'error' },
               ]}
             />
+            {/* кнопка повторной загрузки нормальных данных */}
             <Button
               icon={<ReloadOutlined />}
               onClick={() => loadDashboardData('normal')}
@@ -154,6 +178,7 @@ export const DashboardPage: React.FC = () => {
         </Col>
       </Row>
 
+      {/* экран загрузки */}
       {viewState === 'loading' && (
         <Card style={{ marginTop: 16, textAlign: 'center', padding: 32 }}>
           <Spin size="large" />
@@ -161,6 +186,7 @@ export const DashboardPage: React.FC = () => {
         </Card>
       )}
 
+      {/* экран ошибки загрузки */}
       {viewState === 'error' && (
         <Alert
           style={{ marginTop: 16 }}
@@ -176,6 +202,7 @@ export const DashboardPage: React.FC = () => {
         />
       )}
 
+      {/* экран пустого состояния */}
       {viewState === 'empty' && (
         <Card style={{ marginTop: 16 }}>
           <Empty
@@ -188,8 +215,10 @@ export const DashboardPage: React.FC = () => {
         </Card>
       )}
 
+      {/* основной контент дашборда в состоянии normal */}
       {viewState === 'normal' && (
         <>
+          {/* три карточки ключевых метрик сверху */}
           <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
             <Col xs={24} sm={8}>
               <Card>
@@ -221,11 +250,13 @@ export const DashboardPage: React.FC = () => {
             </Col>
           </Row>
 
+          {/* нижний блок: слева таблица поездок с поиском, справа прогресс бюджетов по отделам */}
           <Row gutter={[16, 16]} style={{ marginTop: 24 }}>
             <Col xs={24} lg={16}>
               <Card
                 title="Последние поездки"
                 extra={
+                  // поле поиска по коду, цели, городу или имени сотрудника
                   <Input
                     allowClear
                     placeholder="Поиск по коду, цели, городу..."
@@ -236,6 +267,7 @@ export const DashboardPage: React.FC = () => {
                   />
                 }
               >
+                {/* если после фильтрации ничего не найдено, показываем Empty */}
                 {filteredTrips.length === 0 ? (
                   <Empty description="Поездки по текущему запросу не найдены" />
                 ) : (
@@ -250,6 +282,7 @@ export const DashboardPage: React.FC = () => {
             </Col>
             <Col xs={24} lg={8}>
               <Card title="Использование бюджетов">
+                {/* для каждого отдела считаем процент освоения и выводим прогресс-бар */}
                 {budgets.map((b) => {
                   const percent =
                     b.allocated > 0 ? Math.round((b.spent / b.allocated) * 100) : 0;

@@ -1,3 +1,4 @@
+// компонент формы добавления позиции расхода с загрузкой чека и имитацией ocr
 import React, { useState } from 'react';
 import {
   Card,
@@ -22,6 +23,7 @@ import {
 import dayjs, { type Dayjs } from 'dayjs';
 import type { ExpenseCategory, ExpenseReceipt } from '../../entities/expense/types';
 
+// тип значений полей формы расхода (внутри формы дата хранится как объект Dayjs)
 export interface ExpenseFormValues {
   amount: number;
   date: Dayjs;
@@ -29,8 +31,11 @@ export interface ExpenseFormValues {
   description?: string;
 }
 
+// входные пропсы компонента AddExpenseForm
 interface AddExpenseFormProps {
+  // идентификатор поездки по умолчанию, если не передан явно
   tripId?: string;
+  // колбэк для передачи готового расхода родительской странице отчёта
   onAddExpense: (expense: ExpenseReceipt) => void;
 }
 
@@ -38,11 +43,16 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
   tripId = 'SZN-1',
   onAddExpense,
 }) => {
+  // экземпляр формы ant design для программного заполнения и сброса полей
   const [form] = Form.useForm<ExpenseFormValues>();
+  // состояние загрузки во время имитации распознавания чека
   const [scanning, setScanning] = useState<boolean>(false);
+  // флаг успешного ocr-распознавания для показа информационного баннера
   const [ocrSuccess, setOcrSuccess] = useState<boolean>(false);
+  // список загруженных файлов чека (максимум 1 файл)
   const [fileList, setFileList] = useState<UploadFile[]>([]);
 
+  // имитация работы ocr: включает спиннер на 1.2 сек и подставляет тестовые данные в форму
   const handleOcrSimulation = () => {
     setScanning(true);
     setTimeout(() => {
@@ -58,14 +68,17 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
     }, 1200);
   };
 
+  // обработчик отправки валидной формы: формирует объект ExpenseReceipt и очищает форму
   const handleFinish = (values: ExpenseFormValues) => {
     const uploadedFile = fileList[0];
+    // получаем ссылку на картинку или создаём временный object url из загруженного файла
     const previewUrl =
       uploadedFile?.url ||
       (uploadedFile?.originFileObj
         ? URL.createObjectURL(uploadedFile.originFileObj)
         : undefined);
 
+    // собираем доменную сущность расхода в нужном формате дат и полей
     const newExpense: ExpenseReceipt = {
       id: `EXP-${Math.floor(100 + Math.random() * 900)}`,
       tripId,
@@ -77,6 +90,7 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
       isConfirmed: true,
     };
 
+    // передаём новый расход наверх и сбрасываем локальные состояния формы
     onAddExpense(newExpense);
     form.resetFields();
     setOcrSuccess(false);
@@ -85,13 +99,16 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
   };
 
   return (
+    // двухколоночная адаптивная сетка: слева загрузка чека, справа форма с валидацией
     <Row gutter={[24, 24]} style={{ marginTop: 24 }}>
+      {/* левая колонка: drag-and-drop загрузка файла и кнопка запуска ocr */}
       <Col xs={24} md={10}>
         <Card
           title="Фотография чека"
           bordered={false}
           style={{ background: '#0f172a', border: '1px solid #1e293b' }}
         >
+          {/* beforeUpload={() => false} отключает автоотправку файла на сервер, оставляя его в fileList */}
           <Upload.Dragger
             beforeUpload={() => false}
             maxCount={1}
@@ -111,6 +128,7 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
             </p>
           </Upload.Dragger>
 
+          {/* кнопка запуска имитации распознавания */}
           <Button
             type="primary"
             icon={<ScanOutlined />}
@@ -123,8 +141,10 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
         </Card>
       </Col>
 
+      {/* правая колонка: карточка с полями расхода и правилами валидации ant design */}
       <Col xs={24} md={14}>
         <Card title="Параметры расхода (валидация)" bordered={false}>
+          {/* уведомление появляется после автозаполнения полей через ocr */}
           {ocrSuccess && (
             <Alert
               message="Данные распознаны автоматически"
@@ -136,12 +156,14 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
             />
           )}
 
+          {/* форма с дефолтной категорией FOOD и обработчиком успешной валидации */}
           <Form<ExpenseFormValues>
             form={form}
             layout="vertical"
             onFinish={handleFinish}
             initialValues={{ category: 'FOOD' }}
           >
+            {/* поле суммы: обязательное, положительное число с точностью до копеек */}
             <Form.Item
               name="amount"
               label="Сумма расхода (руб.)"
@@ -157,6 +179,7 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
               <InputNumber style={{ width: '100%' }} precision={2} min={0} />
             </Form.Item>
 
+            {/* поле даты чека с отображением в формате ДД.ММ.ГГГГ */}
             <Form.Item
               name="date"
               label="Дата чека"
@@ -165,6 +188,7 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
               <DatePicker style={{ width: '100%' }} format="DD.MM.YYYY" />
             </Form.Item>
 
+            {/* выбор категории расхода из доменного типа ExpenseCategory */}
             <Form.Item
               name="category"
               label="Категория"
@@ -178,6 +202,7 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
               </Select>
             </Form.Item>
 
+            {/* необязательный комментарий с ограничением длины до 300 символов */}
             <Form.Item
               name="description"
               label="Назначение платежа / Комментарий"
@@ -188,6 +213,7 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
               <Input.TextArea rows={3} />
             </Form.Item>
 
+            {/* кнопка отправки формы для добавления позиции в авансовый отчёт */}
             <Button type="primary" htmlType="submit">
               Сохранить в отчет
             </Button>
