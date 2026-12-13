@@ -10,19 +10,23 @@ import type { DepartmentBudget } from '../../entities/department/types';
 interface BudgetApprovalPanelProps {
   // список поездок со статусом PENDING, ожидающих решения руководителя
   pendingTrips: Trip[];
-  // массив бюджетных лимитов по подразделениям
+  // массив бюджетных лимитов по подразделениям из PostgreSQL
   budgets: DepartmentBudget[];
-  // колбэк обработки заявки: передаёт id поездки и выбранное действие ('approve' или 'reject')
-  onDecision: (tripId: string, action: 'approve' | 'reject') => void;
+  // id поездки, по которой в данный момент выполняется запрос согласования/отклонения
+  processingTripId?: number | null;
+  // колбэк обработки заявки: передаёт объект поездки и выбранное действие ('approve' или 'reject')
+  onDecision: (trip: Trip, action: 'approve' | 'reject') => void;
 }
 
 export const BudgetApprovalPanel: React.FC<BudgetApprovalPanelProps> = ({
   pendingTrips,
   budgets,
+  processingTripId = null,
   onDecision,
 }) => {
   // конфигурация столбцов таблицы заявок на согласование
   const columns: ColumnsType<Trip> = [
+    { title: 'Код', dataIndex: 'code', key: 'code', width: 120 },
     { title: 'Сотрудник', dataIndex: 'employeeName', key: 'employeeName' },
     { title: 'Направление', dataIndex: 'destination', key: 'destination' },
     {
@@ -35,27 +39,35 @@ export const BudgetApprovalPanel: React.FC<BudgetApprovalPanelProps> = ({
     {
       title: 'Действие',
       key: 'action',
+      width: 220,
       // рендерим кнопки согласования и отклонения для конкретной строки заявки (record)
-      render: (_: unknown, record: Trip) => (
-        <Space>
-          <Button
-            type="primary"
-            icon={<CheckOutlined />}
-            size="small"
-            onClick={() => onDecision(record.id, 'approve')}
-          >
-            Согласовать
-          </Button>
-          <Button
-            danger
-            icon={<CloseOutlined />}
-            size="small"
-            onClick={() => onDecision(record.id, 'reject')}
-          >
-            Отклонить
-          </Button>
-        </Space>
-      ),
+      render: (_: unknown, record: Trip) => {
+        const isRowBusy = processingTripId === record.id;
+        return (
+          <Space>
+            <Button
+              type="primary"
+              icon={<CheckOutlined />}
+              size="small"
+              loading={isRowBusy}
+              disabled={processingTripId !== null && !isRowBusy}
+              onClick={() => onDecision(record, 'approve')}
+            >
+              Согласовать
+            </Button>
+            <Button
+              danger
+              icon={<CloseOutlined />}
+              size="small"
+              loading={isRowBusy}
+              disabled={processingTripId !== null && !isRowBusy}
+              onClick={() => onDecision(record, 'reject')}
+            >
+              Отклонить
+            </Button>
+          </Space>
+        );
+      },
     },
   ];
 
@@ -74,6 +86,7 @@ export const BudgetApprovalPanel: React.FC<BudgetApprovalPanelProps> = ({
             columns={columns}
             rowKey="id"
             pagination={false}
+            scroll={{ x: 'max-content' }}
           />
         )}
       </Card>
@@ -82,7 +95,7 @@ export const BudgetApprovalPanel: React.FC<BudgetApprovalPanelProps> = ({
       <Card title="Лимиты отделов на текущий квартал" style={{ marginTop: 24 }}>
         {/* заглушка при отсутствии данных о бюджетах */}
         {budgets.length === 0 ? (
-          <Empty description="Данные по лимитам отделов отсутствуют" />
+          <Empty description="Данные по лимитам отделов в базе пока отсутствуют" />
         ) : (
           // перебираем бюджеты подразделений и рисуем блок с показателями и прогресс-баром
           budgets.map((budget) => {
@@ -93,7 +106,7 @@ export const BudgetApprovalPanel: React.FC<BudgetApprovalPanelProps> = ({
                 : 0;
 
             return (
-              <div key={budget.department} style={{ marginBottom: 20 }}>
+              <div key={budget.id} style={{ marginBottom: 20 }}>
                 {/* верхняя строка: название отдела и остаток лимита */}
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <strong>{budget.department}</strong>

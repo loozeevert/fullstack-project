@@ -1,6 +1,5 @@
-// главная страница дашборда со сводкой по поездкам, поиском и прогрессом бюджетов
-// (в fsd находится в src/pages/DashboardPage.tsx)
-import React, { useEffect, useMemo, useState } from 'react';
+// главная страница дашборда со сводкой по поездкам, поиском и прогрессом бюджетов из PostgreSQL
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
   Row,
@@ -15,7 +14,6 @@ import {
   Space,
   Button,
   Input,
-  Segmented,
 } from 'antd';
 import {
   CheckOutlined,
@@ -23,16 +21,21 @@ import {
   WalletOutlined,
   ReloadOutlined,
   SearchOutlined,
+  LoginOutlined,
 } from '@ant-design/icons';
-// импорт мок-данных поездок и бюджетов подразделений
-import { mockTrips } from '../entities/trip/mockData';
-import { mockBudgets } from '../entities/department/mockData';
-// импорт типов доменных сущностей
 import type { Trip, TripStatus } from '../entities/trip/types';
 import type { DepartmentBudget } from '../entities/department/types';
+import {
+  fetchDepartments,
+  fetchTrips,
+  type DepartmentItem,
+} from '../shared/api/trips';
+import { ApiError } from '../shared/api/client';
+import { useAuth } from '../shared/auth/AuthContext';
+import { AuthModal } from '../features/auth/AuthModal';
 
-// допустимые состояния экрана дашборда для переключения режимов отображения
-type ViewState = 'normal' | 'loading' | 'empty' | 'error';
+// допустимые состояния экрана дашборда при работе с реальным API
+type ViewState = 'loading' | 'normal' | 'empty' | 'error';
 
 // словарь соответствия статуса заявки и цвета тега в ant design
 const statusColorMap: Record<TripStatus, string> = {
@@ -43,51 +46,85 @@ const statusColorMap: Record<TripStatus, string> = {
   COMPLETED: 'blue',
 };
 
+// преобразует запись подразделения из API в модель DepartmentBudget с расчётом remaining
+function mapDepartmentToBudget(item: DepartmentItem): DepartmentBudget {
+  const allocated = Number(item.allocated) || 0;
+  const spent = Number(item.spent) || 0;
+  return {
+    id: item.id,
+    department: item.department,
+    allocated,
+    spent,
+    remaining: Math.max(0, allocated - spent),
+  };
+}
+
 export const DashboardPage: React.FC = () => {
-  // состояние текущего режима экрана (по умолчанию 'loading' до загрузки данных)
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
+
+  // состояние текущего режима экрана (по умолчанию 'loading' до первичной загрузки с сервера)
   const [viewState, setViewState] = useState<ViewState>('loading');
+  // текст ошибки при загрузке сводных данных дашборда
+  const [errorMessage, setErrorMessage] = useState<string>(
+    'Не удалось загрузить данные поездок и бюджетов с сервера.'
+  );
   // поисковый запрос для фильтрации таблицы поездок
   const [searchQuery, setSearchQuery] = useState<string>('');
-  // список командировок
+  // список командировок из PostgreSQL
   const [trips, setTrips] = useState<Trip[]>([]);
-  // список бюджетов по отделам
+  // список бюджетов по отделам из PostgreSQL
   const [budgets, setBudgets] = useState<DepartmentBudget[]>([]);
+  // модальное окно входа, если пользователь не авторизован
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
 
-  // имитация загрузки данных дашборда и перевода экрана в выбранное состояние
-  const loadDashboardData = (targetState: ViewState = 'normal') => {
+  // загружает реальные данные поездок и подразделений из FastAPI / PostgreSQL
+  const loadDashboardData = useCallback(async () => {
     setViewState('loading');
-    setTimeout(() => {
-      if (targetState === 'error') {
-        setViewState('error');
-        return;
-      }
-      if (targetState === 'empty') {
-        setTrips([]);
-        setBudgets([]);
-        setViewState('empty');
-        return;
-      }
-      setTrips(mockTrips);
-      setBudgets(mockBudgets);
-      setViewState('normal');
-    }, 500);
-  };
+    setErrorMessage('Не удалось загрузить данные поездок и бюджетов с сервера.');
 
-  // загружаем начальные данные при монтировании компонента
-  useEffect(() => {
-    loadDashboardData('normal');
+    try {
+      const [tripsData, departmentsData] = await Promise.all([
+        fetchTrips(),
+        fetchDepartments(),
+      ]);
+
+      const mappedBudgets = departmentsData.map(mapDepartmentToBudget);
+      setTrips(tripsData);
+      setBudgets(mappedBudgets);
+
+      if (tripsData.length === 0 && mappedBudgets.length === 0) {
+        setViewState('empty');
+      } else {
+        setViewState('normal');
+      }
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setErrorMessage(err.message);
+      } else if (err instanceof Error && err.message) {
+        setErrorMessage(err.message);
+      }
+      setViewState('error');
+    }
   }, []);
 
-  // фильтруем поездки по строке поиска (цель, город, сотрудник или код заявки)
+  // загружаем данные после завершения первичной проверки токена авторизации
+  useEffect(() => {
+    if (!authLoading) {
+      void loadDashboardData();
+    }
+  }, [authLoading, isAuthenticated, loadDashboardData]);
+
+  // фильтруем поездки по строке поиска (код заявки, цель, город или сотрудник)
   const filteredTrips = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     if (!query) return trips;
     return trips.filter(
       (trip) =>
+        trip.code.toLowerCase().includes(query) ||
         trip.title.toLowerCase().includes(query) ||
         trip.destination.toLowerCase().includes(query) ||
         trip.employeeName.toLowerCase().includes(query) ||
-        trip.id.toLowerCase().includes(query)
+        String(trip.id).includes(query)
     );
   }, [trips, searchQuery]);
 
@@ -111,21 +148,20 @@ export const DashboardPage: React.FC = () => {
 
   // описание колонок таблицы поездок
   const columns = [
-    { title: 'Код', dataIndex: 'id', key: 'id' },
+    { title: 'Код', dataIndex: 'code', key: 'code', width: 130 },
     { title: 'Цель / Направление', dataIndex: 'title', key: 'title' },
+    { title: 'Город', dataIndex: 'destination', key: 'destination' },
     { title: 'Сотрудник', dataIndex: 'employeeName', key: 'employeeName' },
     {
       title: 'Аванс',
       dataIndex: 'advanceAmount',
       key: 'advanceAmount',
-      // форматируем сумму аванса с разделителями разрядов и знаком рубля
       render: (val: number) => `${val.toLocaleString()} ₽`,
     },
     {
       title: 'Статус',
       dataIndex: 'status',
       key: 'status',
-      // отображаем статус цветным тегом по словарю statusColorMap
       render: (status: TripStatus) => (
         <Tag color={statusColorMap[status] ?? 'blue'}>{status}</Tag>
       ),
@@ -133,9 +169,7 @@ export const DashboardPage: React.FC = () => {
   ];
 
   return (
-    // корневой контейнер с плавной анимацией появления dashboardFadeIn
     <div style={{ animation: 'dashboardFadeIn 0.35s ease' }}>
-      {/* keyframes для плавного появления страницы */}
       <style>{`
         @keyframes dashboardFadeIn {
           from { opacity: 0; transform: translateY(8px); }
@@ -143,38 +177,18 @@ export const DashboardPage: React.FC = () => {
         }
       `}</style>
 
-      {/* верхняя панель: заголовок страницы, переключатель состояний и кнопка обновления */}
+      {/* верхняя панель: заголовок страницы и кнопка обновления данных из БД */}
       <Row gutter={[16, 16]} align="middle" justify="space-between">
         <Col>
           <h2 style={{ margin: 0 }}>Сводка по путешествиям и бюджету</h2>
         </Col>
         <Col>
-          <Space wrap>
-            {/* переключатель состояний normal / loading / empty / error */}
-            <Segmented<ViewState>
-              value={viewState}
-              onChange={(value) => {
-                if (value === 'loading') {
-                  setViewState('loading');
-                } else {
-                  loadDashboardData(value);
-                }
-              }}
-              options={[
-                { label: 'Данные', value: 'normal' },
-                { label: 'Загрузка', value: 'loading' },
-                { label: 'Пусто', value: 'empty' },
-                { label: 'Ошибка', value: 'error' },
-              ]}
-            />
-            {/* кнопка повторной загрузки нормальных данных */}
-            <Button
-              icon={<ReloadOutlined />}
-              onClick={() => loadDashboardData('normal')}
-            >
-              Обновить
-            </Button>
-          </Space>
+          <Button
+            icon={<ReloadOutlined />}
+            onClick={() => void loadDashboardData()}
+          >
+            Обновить
+          </Button>
         </Col>
       </Row>
 
@@ -182,22 +196,38 @@ export const DashboardPage: React.FC = () => {
       {viewState === 'loading' && (
         <Card style={{ marginTop: 16, textAlign: 'center', padding: 32 }}>
           <Spin size="large" />
-          <div style={{ marginTop: 12 }}>Загрузка показателей и поездок...</div>
+          <div style={{ marginTop: 12 }}>Загрузка показателей и поездок из БД...</div>
         </Card>
       )}
 
-      {/* экран ошибки загрузки */}
+      {/* экран ошибки загрузки с реальным сообщением от сервера */}
       {viewState === 'error' && (
         <Alert
           style={{ marginTop: 16 }}
           type="error"
           showIcon
           message="Не удалось загрузить данные дашборда"
-          description="Проверьте подключение или повторите попытку загрузки демонстрационных данных."
+          description={errorMessage}
           action={
-            <Button size="small" danger onClick={() => loadDashboardData('normal')}>
-              Повторить
-            </Button>
+            <Space>
+              {!isAuthenticated && (
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<LoginOutlined />}
+                  onClick={() => setAuthModalOpen(true)}
+                >
+                  Войти
+                </Button>
+              )}
+              <Button
+                size="small"
+                danger
+                onClick={() => void loadDashboardData()}
+              >
+                Повторить
+              </Button>
+            </Space>
           }
         />
       )}
@@ -205,13 +235,7 @@ export const DashboardPage: React.FC = () => {
       {/* экран пустого состояния */}
       {viewState === 'empty' && (
         <Card style={{ marginTop: 16 }}>
-          <Empty
-            description="Нет данных по поездкам и бюджетам для отображения"
-          >
-            <Button type="primary" onClick={() => loadDashboardData('normal')}>
-              Загрузить демо-данные
-            </Button>
-          </Empty>
+          <Empty description="В базе пока нет данных по поездкам и бюджетам" />
         </Card>
       )}
 
@@ -256,7 +280,6 @@ export const DashboardPage: React.FC = () => {
               <Card
                 title="Последние поездки"
                 extra={
-                  // поле поиска по коду, цели, городу или имени сотрудника
                   <Input
                     allowClear
                     placeholder="Поиск по коду, цели, городу..."
@@ -267,7 +290,6 @@ export const DashboardPage: React.FC = () => {
                   />
                 }
               >
-                {/* если после фильтрации ничего не найдено, показываем Empty */}
                 {filteredTrips.length === 0 ? (
                   <Empty description="Поездки по текущему запросу не найдены" />
                 ) : (
@@ -276,42 +298,55 @@ export const DashboardPage: React.FC = () => {
                     columns={columns}
                     rowKey="id"
                     pagination={false}
+                    scroll={{ x: 'max-content' }}
                   />
                 )}
               </Card>
             </Col>
             <Col xs={24} lg={8}>
               <Card title="Использование бюджетов">
-                {/* для каждого отдела считаем процент освоения и выводим прогресс-бар */}
-                {budgets.map((b) => {
-                  const percent =
-                    b.allocated > 0 ? Math.round((b.spent / b.allocated) * 100) : 0;
-                  return (
-                    <div key={b.department} style={{ marginBottom: 16 }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          marginBottom: 4,
-                        }}
-                      >
-                        <span>{b.department}</span>
-                        <span>
-                          {b.spent.toLocaleString()} / {b.allocated.toLocaleString()} ₽
-                        </span>
+                {budgets.length === 0 ? (
+                  <Empty description="Подразделения в базе не найдены" />
+                ) : (
+                  budgets.map((b) => {
+                    const percent =
+                      b.allocated > 0
+                        ? Math.min(100, Math.round((b.spent / b.allocated) * 100))
+                        : 0;
+                    return (
+                      <div key={b.id} style={{ marginBottom: 16 }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            marginBottom: 4,
+                          }}
+                        >
+                          <span>{b.department}</span>
+                          <span>
+                            {b.spent.toLocaleString()} / {b.allocated.toLocaleString()} ₽
+                          </span>
+                        </div>
+                        <Progress
+                          percent={percent}
+                          status={percent > 90 ? 'exception' : 'active'}
+                        />
                       </div>
-                      <Progress
-                        percent={percent}
-                        status={percent > 90 ? 'exception' : 'active'}
-                      />
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </Card>
             </Col>
           </Row>
         </>
       )}
+
+      {/* модалка входа, если пользователь открыл страницу неавторизованным */}
+      <AuthModal
+        open={authModalOpen}
+        onCancel={() => setAuthModalOpen(false)}
+        onSuccess={() => void loadDashboardData()}
+      />
     </div>
   );
 };

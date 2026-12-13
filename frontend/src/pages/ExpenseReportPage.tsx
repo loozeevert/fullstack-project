@@ -7,19 +7,13 @@ import {
   Space,
   Button,
   Spin,
-  Alert,
   Empty,
-  Segmented,
+  message,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
-// импорт типов сущности расхода
+import { DeleteOutlined, ClearOutlined } from '@ant-design/icons';
 import type { ExpenseCategory, ExpenseReceipt } from '../entities/expense/types';
-// импорт фичи добавления расхода из слоя features
 import { AddExpenseForm } from '../features/add-expense/AddExpenseForm';
-
-// допустимые состояния отображения экрана отчёта
-type ReportViewState = 'normal' | 'loading' | 'empty' | 'error';
 
 // словарь читаемых подписей для категорий расходов в таблице
 const categoryLabelMap: Record<ExpenseCategory, string> = {
@@ -29,65 +23,32 @@ const categoryLabelMap: Record<ExpenseCategory, string> = {
   OTHER: 'Прочие представительские',
 };
 
-// стартовый пример расхода по командировке SZN-1
-const initialExpenses: ExpenseReceipt[] = [
-  {
-    id: 'EXP-101',
-    tripId: 'SZN-1',
-    extractedAmount: 6800,
-    extractedDate: '2025-10-12',
-    category: 'HOTEL',
-    description: 'Гостиница в Анкаре (2 ночи)',
-    isConfirmed: true,
-  },
-];
-
 export const ExpenseReportPage: React.FC = () => {
   // состояние списка позиций расхода в авансовом отчёте
   const [expenses, setExpenses] = useState<ExpenseReceipt[]>([]);
-  // текущий режим отображения страницы
-  const [viewState, setViewState] = useState<ReportViewState>('loading');
+  // флаг первичной инициализации экрана
+  const [isInitializing, setIsInitializing] = useState<boolean>(true);
 
-  // имитация загрузки данных отчёта с переключением в нужное состояние viewState
-  const loadReport = (targetState: ReportViewState = 'normal') => {
-    setViewState('loading');
-    setTimeout(() => {
-      if (targetState === 'error') {
-        setViewState('error');
-        return;
-      }
-      if (targetState === 'empty') {
-        setExpenses([]);
-        setViewState('empty');
-        return;
-      }
-      setExpenses(initialExpenses);
-      setViewState('normal');
-    }, 350);
-  };
-
-  // загружаем начальные данные при монтировании страницы
   useEffect(() => {
-    loadReport('normal');
+    setIsInitializing(false);
   }, []);
 
-  // добавляет новый расход в начало списка и при необходимости выходит из пустого состояния
+  // добавляет новый расход в начало списка
   const handleAddExpense = (expense: ExpenseReceipt) => {
     setExpenses((prev) => [expense, ...prev]);
-    if (viewState === 'empty') {
-      setViewState('normal');
-    }
+    message.success(`Позиция расхода ${expense.id} добавлена в отчёт`);
   };
 
-  // удаляет позицию по id и переводит экран в 'empty', если чеков больше не осталось
+  // удаляет конкретную позицию расхода по id
   const handleRemoveExpense = (id: string) => {
-    setExpenses((prev) => {
-      const next = prev.filter((item) => item.id !== id);
-      if (next.length === 0) {
-        setViewState('empty');
-      }
-      return next;
-    });
+    setExpenses((prev) => prev.filter((item) => item.id !== id));
+    message.info(`Позиция ${id} удалена из отчёта`);
+  };
+
+  // очищает все добавленные позиции отчёта
+  const handleClearExpenses = () => {
+    setExpenses([]);
+    message.info('Список расходов очищен');
   };
 
   // описание столбцов таблицы позиций авансового отчёта
@@ -97,14 +58,12 @@ export const ExpenseReportPage: React.FC = () => {
       title: 'Дата',
       dataIndex: 'extractedDate',
       key: 'extractedDate',
-      // выводим прочерк, если дата не указана
       render: (val?: string) => val || '—',
     },
     {
       title: 'Категория',
       dataIndex: 'category',
       key: 'category',
-      // отображаем категорию в виде голубого тега по словарю categoryLabelMap
       render: (cat: ExpenseCategory) => <Tag color="cyan">{categoryLabelMap[cat]}</Tag>,
     },
     { title: 'Назначение / Комментарий', dataIndex: 'description', key: 'description' },
@@ -112,14 +71,12 @@ export const ExpenseReportPage: React.FC = () => {
       title: 'Сумма',
       dataIndex: 'extractedAmount',
       key: 'extractedAmount',
-      // форматируем числовую сумму с разделителями разрядов и знаком рубля
       render: (val?: number) =>
         typeof val === 'number' ? `${val.toLocaleString()} ₽` : '—',
     },
     {
       title: 'Действия',
       key: 'actions',
-      // кнопка удаления конкретной строки расхода из списка
       render: (_: unknown, record: ExpenseReceipt) => (
         <Button
           danger
@@ -139,7 +96,6 @@ export const ExpenseReportPage: React.FC = () => {
     0
   );
 
-  // корневой контейнер страницы с плавным появлением reportFadeIn
   return (
     <div style={{ animation: 'reportFadeIn 0.35s ease' }}>
       <style>{`
@@ -149,7 +105,7 @@ export const ExpenseReportPage: React.FC = () => {
         }
       `}</style>
 
-      {/* шапка страницы: название, подсказка, переключатель состояний и кнопка сброса */}
+      {/* шапка страницы: название, подсказка и кнопка очистки списка позиций */}
       <div
         style={{
           display: 'flex',
@@ -162,30 +118,17 @@ export const ExpenseReportPage: React.FC = () => {
         <div>
           <h2 style={{ margin: 0 }}>Авансовый отчет: Внесение расходов</h2>
           <p style={{ color: '#94a3b8', margin: '4px 0 0' }}>
-            Загрузите фотографию фискального чека. Система автоматически распознает сумму, дату и категорию.
+            Загрузите фотографию фискального чека или внесите данные расхода вручную.
           </p>
         </div>
 
         <Space wrap>
-          {/* переключатель режимов отображения отчёта */}
-          <Segmented<ReportViewState>
-            value={viewState}
-            onChange={(value) => {
-              if (value === 'loading') {
-                setViewState('loading');
-              } else {
-                loadReport(value);
-              }
-            }}
-            options={[
-              { label: 'Отчет', value: 'normal' },
-              { label: 'Загрузка', value: 'loading' },
-              { label: 'Пусто', value: 'empty' },
-              { label: 'Ошибка', value: 'error' },
-            ]}
-          />
-          <Button icon={<ReloadOutlined />} onClick={() => loadReport('normal')}>
-            Сбросить
+          <Button
+            icon={<ClearOutlined />}
+            disabled={expenses.length === 0}
+            onClick={handleClearExpenses}
+          >
+            Очистить список
           </Button>
         </Space>
       </div>
@@ -198,43 +141,20 @@ export const ExpenseReportPage: React.FC = () => {
         title={`Позиции отчета (итого: ${totalAmount.toLocaleString()} ₽)`}
         style={{ marginTop: 24 }}
       >
-        {/* состояние загрузки */}
-        {viewState === 'loading' && (
+        {isInitializing ? (
           <div style={{ textAlign: 'center', padding: 24 }}>
             <Spin size="large" />
-            <div style={{ marginTop: 12 }}>Загрузка позиций авансового отчета...</div>
+            <div style={{ marginTop: 12 }}>Подготовка формы авансового отчёта...</div>
           </div>
-        )}
-
-        {/* состояние ошибки */}
-        {viewState === 'error' && (
-          <Alert
-            type="error"
-            showIcon
-            message="Ошибка при загрузке позиций отчета"
-            description="Не удалось получить список расходов. Повторите попытку."
-            action={
-              <Button size="small" danger onClick={() => loadReport('normal')}>
-                Повторить
-              </Button>
-            }
-          />
-        )}
-
-        {/* пустое состояние с возможностью восстановить пример */}
-        {viewState === 'empty' && (
-          <Empty description="В авансовом отчете пока нет добавленных чеков">
-            <Button onClick={() => loadReport('normal')}>Восстановить пример</Button>
-          </Empty>
-        )}
-
-        {/* штатное состояние: таблица расходов */}
-        {viewState === 'normal' && (
+        ) : expenses.length === 0 ? (
+          <Empty description="В авансовом отчете пока нет добавленных позиций" />
+        ) : (
           <Table
             dataSource={expenses}
             columns={columns}
             rowKey="id"
             pagination={false}
+            scroll={{ x: 'max-content' }}
           />
         )}
       </Card>

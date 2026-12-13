@@ -1,44 +1,49 @@
+// демонстрационные данные поездок, приведённые к актуальному типу Trip
 import type { Trip } from './types';
 
 export const mockTrips: Trip[] = [
   {
-    id: 'SZN-1',
-    title: 'Путешествие в Турцию',
+    id: 1,
+    code: 'SZN-1',
+    title: 'Переговоры с партнёрами',
     destination: 'Анкара',
-    startDate: '2025-10-11',
-    endDate: '2025-11-10',
-    advanceAmount: 40000,
-    status: 'COMPLETED',
-    employeeName: 'Елисей Т. Б.'
-  },
-  {
-    id: 'SZN-2',
-    title: 'Путешествие в Узбекистан',
-    destination: 'Ташкент',
-    startDate: '2025-12-27',
-    endDate: '2025-12-30',
-    advanceAmount: 32000,
-    status: 'COMPLETED',
-    employeeName: 'Елисей Т. Б.'
-  },
-  {
-    id: 'SZN-3',
-    title: 'Путешествие в Тай',
-    destination: 'Бангкок',
-    startDate: '2026-05-03',
-    endDate: '2026-10-18',
-    advanceAmount: 52000,
-    status: 'COMPLETED',
-    employeeName: 'Елисей Т. Б.'
-  },
-  {
-    id: 'SZN-4',
-    title: 'Путешествие в ???',
-    destination: '???',
-    startDate: '2026-??-??',
-    endDate: '2026-??-??',
-    advanceAmount: 390000,
+    startDate: '2025-10-10',
+    endDate: '2025-10-14',
+    advanceAmount: 25000,
     status: 'PENDING',
-    employeeName: 'Елисей Т. Б.'
-  }
+    employeeName: 'Иванов И. И.',
+  },
+  {
+    id: 2,
+    code: 'SZN-2',
+    title: 'Монтаж оборудования',
+    destination: 'Екатеринбург',
+    startDate: '2025-11-01',
+    endDate: '2025-11-05',
+    advanceAmount: 18000,
+    status: 'APPROVED',
+    employeeName: 'Петров П. П.',
+  },
+  {
+    id: 3,
+    code: 'SZN-3',
+    title: 'Отраслевая конференция',
+    destination: 'Санкт-Петербург',
+    startDate: '2025-11-12',
+    endDate: '2025-11-15',
+    advanceAmount: 15000,
+    status: 'COMPLETED',
+    employeeName: 'Сидорова А. С.',
+  },
+  {
+    id: 4,
+    code: 'SZN-4',
+    title: 'Аудит филиала',
+    destination: 'Казань',
+    startDate: '2025-12-02',
+    endDate: '2025-12-04',
+    advanceAmount: 12000,
+    status: 'REJECTED',
+    employeeName: 'Смирнов Д. К.',
+  },
 ];
