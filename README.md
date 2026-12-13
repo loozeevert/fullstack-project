@@ -1,3 +1,9 @@
+ФУЛЛ запуск проекта:
+для бекенда - uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+для фронта - npx vite --host 127.0.0.1 --port 5173
+
+
+
 Лабораторная работа N1:
 
 npm run dev -- --host 127.0.0.1 – команда для запуска
@@ -58,4 +64,8 @@ ORM - SQLAlchemy
 
 На третьем этапе была проанализирована форма внесения расходов `frontend/src/features/add-expense/AddExpenseForm.tsx` и маршруты в `backend/app/api/endpoints.py` под задачу извлечения сумм, дат и категорий из фотографий чеков с предварительным заполнением полей формы.
 
-На четвертом этапе была подготовлена документация в `README.md` и зафиксирован текущий прогресс проекта перед подключением OCR (`Tesseract OCR`, `Pillow`, `pytesseract`) и эндпоинта `POST /api/expenses/parse-receipt` для отправки на GitHub.
+На четвёртом этапе был реализован эндпоинт POST /api/expenses/parse-receipt в backend/app/api/endpoints.py с использованием FastAPI, UploadFile, Pillow и Tesseract OCR (pytesseract) для распознавания чеков и извлечения суммы, даты, категории (FOOD, HOTEL, TRANSPORT, OTHER) и комментария с настройкой python-multipart и пути к бинарнику Tesseract.
+
+На пятом этапе форма frontend/src/features/add-expense/AddExpenseForm.tsx была подключена к эндпоинту распознавания чеков с передачей токена из tokenStorage, загрузкой файла через Upload.Dragger и автозаполнением полей формы с проверкой работы полного цикла OCR и добавления позиций в отчёт.
+
+На шестом этапе было подключено сохранение, чтение и удаление расходов в базе данных PostgreSQL: добавлены CRUD-функции в backend/app/crud/crud.py, маршруты GET /expenses/, POST /expenses/ и DELETE /expenses/{expense_id} с проверкой прав по владельцу поездки и роли manager в backend/app/api/endpoints.py, а также выбор командировки и работа с записями из БД на странице frontend/src/pages/ExpenseReportPage.tsx и в AddExpenseForm.tsx.

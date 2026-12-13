@@ -72,3 +72,47 @@ def delete_trip(db: Session, trip_id: int):
         db.delete(db_trip)
         db.commit()
     return db_trip
+
+
+# функции для работы с расходами по командировкам
+# возвращает список расходов с пагинацией; при передаче trip_id или owner_id фильтрует выборку
+def get_expenses(
+    db: Session,
+    skip: int = 0,
+    limit: int = 100,
+    trip_id: int | None = None,
+    owner_id: int | None = None,
+):
+    query = db.query(models.Expense)
+    # фильтруем расходы по конкретной командировке, если передан её идентификатор
+    if trip_id is not None:
+        query = query.filter(models.Expense.trip_id == trip_id)
+    # для обычного сотрудника ограничиваем выборку расходами только по его поездкам
+    if owner_id is not None:
+        query = query.join(models.Trip).filter(models.Trip.owner_id == owner_id)
+    # возвращаем свежие позиции первыми
+    return query.order_by(models.Expense.id.desc()).offset(skip).limit(limit).all()
+
+
+# возвращает одну позицию расхода по id или none, если запись не найдена
+def get_expense(db: Session, expense_id: int):
+    return db.query(models.Expense).filter(models.Expense.id == expense_id).first()
+
+
+# создаёт новую запись расхода в бд и привязывает её к командировке
+def create_expense(db: Session, expense: schemas.ExpenseCreate):
+    # преобразуем pydantic-схему expensecreate в orm-модель expense и фиксируем в postgresql
+    db_expense = models.Expense(**expense.model_dump())
+    db.add(db_expense)
+    db.commit()
+    db.refresh(db_expense)
+    return db_expense
+
+
+# удаляет позицию расхода по id из бд и возвращает удалённый объект (или none, если не найден)
+def delete_expense(db: Session, expense_id: int):
+    db_expense = get_expense(db, expense_id)
+    if db_expense:
+        db.delete(db_expense)
+        db.commit()
+    return db_expense

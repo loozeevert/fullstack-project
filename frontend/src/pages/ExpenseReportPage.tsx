@@ -1,5 +1,5 @@
-// страница авансового отчёта с формой добавления расходов и таблицей чеков
-import React, { useEffect, useState } from 'react';
+// страница авансового отчёта с загрузкой, сохранением и удалением расходов в PostgreSQL
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Card,
   Table,
@@ -8,12 +8,37 @@ import {
   Button,
   Spin,
   Empty,
+  Select,
+  Alert,
   message,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { DeleteOutlined, ClearOutlined } from '@ant-design/icons';
-import type { ExpenseCategory, ExpenseReceipt } from '../entities/expense/types';
-import { AddExpenseForm } from '../features/add-expense/AddExpenseForm';
+import { DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
+import type { ExpenseCategory } from '../entities/expense/types';
+import {
+  AddExpenseForm,
+  type CreateExpensePayload,
+} from '../features/add-expense/AddExpenseForm';
+import { apiRequest } from '../shared/api/client';
+
+// модель командировки, получаемая с GET /api/trips/
+interface TripApiItem {
+  id: number;
+  code: string;
+  title: string;
+  destination: string;
+}
+
+// модель позиции расхода, получаемая с GET/POST /api/expenses/
+interface ExpenseApiItem {
+  id: number;
+  trip_id: number;
+  category: string;
+  amount: number;
+  expense_date: string;
+  receipt_url?: string | null;
+  description?: string | null;
+}
 
 // словарь читаемых подписей для категорий расходов в таблице
 const categoryLabelMap: Record<ExpenseCategory, string> = {
@@ -24,65 +49,154 @@ const categoryLabelMap: Record<ExpenseCategory, string> = {
 };
 
 export const ExpenseReportPage: React.FC = () => {
-  // состояние списка позиций расхода в авансовом отчёте
-  const [expenses, setExpenses] = useState<ExpenseReceipt[]>([]);
-  // флаг первичной инициализации экрана
-  const [isInitializing, setIsInitializing] = useState<boolean>(true);
+  // список доступных командировок из базы данных
+  const [trips, setTrips] = useState<TripApiItem[]>([]);
+  // выбранная командировка, к которой привязываются новые чеки
+  const [selectedTripId, setSelectedTripId] = useState<number | undefined>(undefined);
+  // список сохранённых в БД позиций расхода по выбранной поездке
+  const [expenses, setExpenses] = useState<ExpenseApiItem[]>([]);
+  // индикатор загрузки списка командировок
+  const [isLoadingTrips, setIsLoadingTrips] = useState<boolean>(true);
+  // индикатор загрузки расходов из базы данных
+  const [isLoadingExpenses, setIsLoadingExpenses] = useState<boolean>(false);
 
+  // загружаем доступные командировки из БД при открытии страницы
   useEffect(() => {
-    setIsInitializing(false);
+    let active = true;
+    const loadTrips = async () => {
+      setIsLoadingTrips(true);
+      try {
+        const data = await apiRequest<TripApiItem[]>('/trips/');
+        if (!active) return;
+        setTrips(data);
+        // автоматически выбираем первую доступную поездку из списка
+        if (data.length > 0) {
+          setSelectedTripId((prev) => prev ?? data[0].id);
+        }
+      } catch (err) {
+        if (active) {
+          message.error(
+            err instanceof Error ? err.message : 'Не удалось загрузить список командировок'
+          );
+        }
+      } finally {
+        if (active) setIsLoadingTrips(false);
+      }
+    };
+    void loadTrips();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // добавляет новый расход в начало списка
-  const handleAddExpense = (expense: ExpenseReceipt) => {
-    setExpenses((prev) => [expense, ...prev]);
-    message.success(`Позиция расхода ${expense.id} добавлена в отчёт`);
+  // загружает сохранённые расходы из PostgreSQL по идентификатору командировки
+  const fetchExpenses = useCallback(async (tripId: number) => {
+    setIsLoadingExpenses(true);
+    try {
+      const data = await apiRequest<ExpenseApiItem[]>(`/expenses/?trip_id=${tripId}`);
+      setExpenses(data);
+    } catch (err) {
+      message.error(
+        err instanceof Error ? err.message : 'Не удалось загрузить расходы из БД'
+      );
+    } finally {
+      setIsLoadingExpenses(false);
+    }
+  }, []);
+
+  // перезагружаем список расходов при смене выбранной командировки
+  useEffect(() => {
+    if (selectedTripId !== undefined) {
+      void fetchExpenses(selectedTripId);
+    } else {
+      setExpenses([]);
+    }
+  }, [selectedTripId, fetchExpenses]);
+
+  // отправляет новый расход на POST /api/expenses/ и добавляет сохранённую запись в таблицу
+  const handleAddExpense = async (payload: CreateExpensePayload) => {
+    try {
+      const created = await apiRequest<ExpenseApiItem>('/expenses/', {
+        method: 'POST',
+        body: payload,
+      });
+      setExpenses((prev) => [created, ...prev]);
+      message.success(`Расход #${created.id} сохранён в базу данных`);
+    } catch (err) {
+      message.error(
+        err instanceof Error ? err.message : 'Ошибка при сохранении расхода в БД'
+      );
+      throw err;
+    }
   };
 
-  // удаляет конкретную позицию расхода по id
-  const handleRemoveExpense = (id: string) => {
-    setExpenses((prev) => prev.filter((item) => item.id !== id));
-    message.info(`Позиция ${id} удалена из отчёта`);
+  // удаляет конкретную позицию расхода из PostgreSQL по id
+  const handleRemoveExpense = async (id: number) => {
+    try {
+      await apiRequest(`/expenses/${id}`, { method: 'DELETE' });
+      setExpenses((prev) => prev.filter((item) => item.id !== id));
+      message.info(`Позиция #${id} удалена из базы данных`);
+    } catch (err) {
+      message.error(
+        err instanceof Error ? err.message : 'Не удалось удалить позицию расхода'
+      );
+    }
   };
 
-  // очищает все добавленные позиции отчёта
-  const handleClearExpenses = () => {
-    setExpenses([]);
-    message.info('Список расходов очищен');
-  };
-
-  // описание столбцов таблицы позиций авансового отчёта
-  const columns: ColumnsType<ExpenseReceipt> = [
-    { title: 'ID чека', dataIndex: 'id', key: 'id' },
+  // описание столбцов таблицы позиций авансового отчёта из БД
+  const columns: ColumnsType<ExpenseApiItem> = [
+    {
+      title: 'ID в БД',
+      dataIndex: 'id',
+      key: 'id',
+      render: (id: number) => `#${id}`,
+    },
     {
       title: 'Дата',
-      dataIndex: 'extractedDate',
-      key: 'extractedDate',
+      dataIndex: 'expense_date',
+      key: 'expense_date',
       render: (val?: string) => val || '—',
     },
     {
       title: 'Категория',
       dataIndex: 'category',
       key: 'category',
-      render: (cat: ExpenseCategory) => <Tag color="cyan">{categoryLabelMap[cat]}</Tag>,
+      render: (cat: string) => {
+        const label =
+          cat in categoryLabelMap
+            ? categoryLabelMap[cat as ExpenseCategory]
+            : cat;
+        return <Tag color="cyan">{label}</Tag>;
+      },
     },
-    { title: 'Назначение / Комментарий', dataIndex: 'description', key: 'description' },
+    {
+      title: 'Назначение / Комментарий',
+      dataIndex: 'description',
+      key: 'description',
+      render: (val?: string | null) => val || '—',
+    },
+    {
+      title: 'Файл чека',
+      dataIndex: 'receipt_url',
+      key: 'receipt_url',
+      render: (val?: string | null) => val || '—',
+    },
     {
       title: 'Сумма',
-      dataIndex: 'extractedAmount',
-      key: 'extractedAmount',
+      dataIndex: 'amount',
+      key: 'amount',
       render: (val?: number) =>
         typeof val === 'number' ? `${val.toLocaleString()} ₽` : '—',
     },
     {
       title: 'Действия',
       key: 'actions',
-      render: (_: unknown, record: ExpenseReceipt) => (
+      render: (_: unknown, record: ExpenseApiItem) => (
         <Button
           danger
           size="small"
           icon={<DeleteOutlined />}
-          onClick={() => handleRemoveExpense(record.id)}
+          onClick={() => void handleRemoveExpense(record.id)}
         >
           Удалить
         </Button>
@@ -90,11 +204,8 @@ export const ExpenseReportPage: React.FC = () => {
     },
   ];
 
-  // итоговая сумма по всем расходам в отчёте
-  const totalAmount = expenses.reduce(
-    (sum, item) => sum + (item.extractedAmount ?? 0),
-    0
-  );
+  // итоговая сумма по всем сохранённым расходам выбранной командировки
+  const totalAmount = expenses.reduce((sum, item) => sum + (item.amount ?? 0), 0);
 
   return (
     <div style={{ animation: 'reportFadeIn 0.35s ease' }}>
@@ -105,7 +216,7 @@ export const ExpenseReportPage: React.FC = () => {
         }
       `}</style>
 
-      {/* шапка страницы: название, подсказка и кнопка очистки списка позиций */}
+      {/* шапка страницы: заголовок, выбор командировки из БД и кнопка обновления */}
       <div
         style={{
           display: 'flex',
@@ -123,31 +234,53 @@ export const ExpenseReportPage: React.FC = () => {
         </div>
 
         <Space wrap>
+          <Select
+            style={{ minWidth: 280 }}
+            placeholder="Выберите командировку"
+            loading={isLoadingTrips}
+            value={selectedTripId}
+            onChange={(val) => setSelectedTripId(val)}
+            options={trips.map((t) => ({
+              value: t.id,
+              label: `${t.code} — ${t.title} (${t.destination})`,
+            }))}
+          />
           <Button
-            icon={<ClearOutlined />}
-            disabled={expenses.length === 0}
-            onClick={handleClearExpenses}
+            icon={<ReloadOutlined />}
+            disabled={!selectedTripId}
+            onClick={() => selectedTripId && void fetchExpenses(selectedTripId)}
           >
-            Очистить список
+            Обновить
           </Button>
         </Space>
       </div>
 
-      {/* фича добавления расхода: передаём обработчик handleAddExpense */}
-      <AddExpenseForm onAddExpense={handleAddExpense} />
+      {/* предупреждение, если в БД ещё нет ни одной заявки на поездку */}
+      {!isLoadingTrips && trips.length === 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginTop: 16 }}
+          message="Нет доступных командировок"
+          description="Чтобы сохранять чеки в базу данных, сначала создайте хотя бы одну заявку на командировку во вкладке «Заявки на поездки»."
+        />
+      )}
 
-      {/* карточка со списком добавленных позиций и общей суммой в заголовке */}
+      {/* фича добавления расхода: передаём id выбранной командировки и обработчик сохранения в БД */}
+      <AddExpenseForm tripId={selectedTripId} onAddExpense={handleAddExpense} />
+
+      {/* карточка со списком сохранённых в БД позиций и общей суммой в заголовке */}
       <Card
-        title={`Позиции отчета (итого: ${totalAmount.toLocaleString()} ₽)`}
+        title={`Позиции отчета в БД (итого: ${totalAmount.toLocaleString()} ₽)`}
         style={{ marginTop: 24 }}
       >
-        {isInitializing ? (
+        {isLoadingExpenses ? (
           <div style={{ textAlign: 'center', padding: 24 }}>
             <Spin size="large" />
-            <div style={{ marginTop: 12 }}>Подготовка формы авансового отчёта...</div>
+            <div style={{ marginTop: 12 }}>Загрузка расходов из базы данных...</div>
           </div>
         ) : expenses.length === 0 ? (
-          <Empty description="В авансовом отчете пока нет добавленных позиций" />
+          <Empty description="По выбранной командировке пока нет сохранённых расходов" />
         ) : (
           <Table
             dataSource={expenses}

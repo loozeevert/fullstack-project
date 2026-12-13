@@ -1,4 +1,4 @@
-// компонент формы добавления позиции расхода с загрузкой чека и имитацией ocr
+// компонент формы добавления позиции расхода с загрузкой чека, OCR и сохранением в БД
 import React, { useState } from 'react';
 import {
   Card,
@@ -21,7 +21,12 @@ import {
   CheckCircleOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
-import type { ExpenseCategory, ExpenseReceipt } from '../../entities/expense/types';
+import type { ExpenseCategory } from '../../entities/expense/types';
+import { tokenStorage } from '../../shared/api/client';
+
+// базовый адрес API бэкенда (совпадает с настройкой по умолчанию в shared/api/client.ts)
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL?.replace(/\/+$/, '') || 'http://127.0.0.1:8000/api';
 
 // тип значений полей формы расхода (внутри формы дата хранится как объект Dayjs)
 export interface ExpenseFormValues {
@@ -31,90 +36,170 @@ export interface ExpenseFormValues {
   description?: string;
 }
 
-// входные пропсы компонента AddExpenseForm
-interface AddExpenseFormProps {
-  // идентификатор поездки по умолчанию, если не передан явно
-  tripId?: string;
-  // колбэк для передачи готового расхода родительской странице отчёта
-  onAddExpense: (expense: ExpenseReceipt) => void;
+// структура данных для отправки на POST /api/expenses/ при сохранении расхода в PostgreSQL
+export interface CreateExpensePayload {
+  trip_id: number;
+  category: ExpenseCategory;
+  amount: number;
+  expense_date: string;
+  receipt_url?: string | null;
+  description?: string | null;
 }
 
+// структура ответа от эндпоинта /api/expenses/parse-receipt
+interface ReceiptParseApiResponse {
+  amount?: number | null;
+  date?: string | null;
+  category?: string | null;
+  description?: string | null;
+  ocr_engine?: string;
+}
+
+// входные пропсы компонента AddExpenseForm
+interface AddExpenseFormProps {
+  tripId?: number;
+  onAddExpense: (payload: CreateExpensePayload) => Promise<void> | void;
+}
+
+// допустимые значения категорий расхода
+const VALID_CATEGORIES: ExpenseCategory[] = ['FOOD', 'HOTEL', 'TRANSPORT', 'OTHER'];
+
 export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
-  tripId = 'SZN-1',
+  tripId,
   onAddExpense,
 }) => {
   // экземпляр формы ant design для программного заполнения и сброса полей
   const [form] = Form.useForm<ExpenseFormValues>();
-  // состояние загрузки во время имитации распознавания чека
+  // состояние загрузки во время запроса распознавания чека к бэкенду
   const [scanning, setScanning] = useState<boolean>(false);
-  // флаг успешного ocr-распознавания для показа информационного баннера
+  // состояние отправки формы при записи расхода в базу данных
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  // флаг успешного распознавания для показа информационного баннера
   const [ocrSuccess, setOcrSuccess] = useState<boolean>(false);
-  // список загруженных файлов чека (максимум 1 файл)
+  // список загруженных файлов чека (храним максимум 1 файл)
   const [fileList, setFileList] = useState<UploadFile[]>([]);
 
-  // имитация работы ocr: включает спиннер на 1.2 сек и подставляет тестовые данные в форму
-  const handleOcrSimulation = () => {
+  // отправляет файл чека на бэкенд и автозаполняет поля формы распознанными данными
+  const handleParseReceiptFile = async (targetFile?: UploadFile) => {
+    const fileToParse = targetFile ?? fileList[0];
+    const rawFile = fileToParse?.originFileObj;
+
+    // если файл ещё не выбран — предупреждаем пользователя
+    if (!rawFile) {
+      message.warning('Сначала выберите или перетащите фотографию чека');
+      return;
+    }
+
     setScanning(true);
-    setTimeout(() => {
-      setScanning(false);
-      setOcrSuccess(true);
-      form.setFieldsValue({
-        amount: 2450.0,
-        date: dayjs('2026-11-02'),
-        category: 'FOOD',
-        description: 'Обед в командировке (ООО Ресторан-Сервис, ИНН 7701234567)',
+    setOcrSuccess(false);
+
+    try {
+      // формируем multipart/form-data с файлом чека
+      const formData = new FormData();
+      formData.append('file', rawFile, fileToParse.name || 'receipt.png');
+
+      // подставляем Bearer-токен из tokenStorage для прохождения авторизации на бэкенде
+      const token = tokenStorage.getAccessToken();
+      const response = await fetch(`${API_BASE_URL}/expenses/parse-receipt`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: formData,
       });
-      message.success('Данные успешно извлечены из фото чека!');
-    }, 1200);
+
+      const data = (await response.json().catch(() => ({}))) as ReceiptParseApiResponse & {
+        detail?: string;
+      };
+
+      if (!response.ok) {
+        throw new Error(data.detail || 'Не удалось распознать чек');
+      }
+
+      // проверяем категорию на соответствие доменному типу ExpenseCategory
+      const nextCategory: ExpenseCategory =
+        data.category && VALID_CATEGORIES.includes(data.category as ExpenseCategory)
+          ? (data.category as ExpenseCategory)
+          : 'OTHER';
+
+      // преобразуем строку даты (YYYY-MM-DD) в объект Dayjs для DatePicker
+      const parsedDayjs =
+        data.date && dayjs(data.date).isValid() ? dayjs(data.date) : undefined;
+
+      // обновляем только те поля, которые удалось извлечь (чтобы не затереть ввод пользователя)
+      form.setFieldsValue({
+        ...(typeof data.amount === 'number' ? { amount: data.amount } : {}),
+        ...(parsedDayjs ? { date: parsedDayjs } : {}),
+        category: nextCategory,
+        ...(data.description ? { description: data.description } : {}),
+      });
+
+      setOcrSuccess(true);
+      message.success(
+        `Данные извлечены (${data.ocr_engine || 'OCR'}). Проверьте поля перед сохранением.`
+      );
+    } catch (err) {
+      const text =
+        err instanceof Error ? err.message : 'Ошибка при распознавании чека';
+      message.error(text);
+    } finally {
+      setScanning(false);
+    }
   };
 
-  // обработчик отправки валидной формы: формирует объект ExpenseReceipt и очищает форму
-  const handleFinish = (values: ExpenseFormValues) => {
+  // обработчик отправки валидной формы: передаёт данные наверх для сохранения в PostgreSQL
+  const handleFinish = async (values: ExpenseFormValues) => {
+    if (!tripId) {
+      message.warning('Сначала выберите командировку вверху страницы');
+      return;
+    }
+
     const uploadedFile = fileList[0];
-    // получаем ссылку на картинку или создаём временный object url из загруженного файла
-    const previewUrl =
-      uploadedFile?.url ||
-      (uploadedFile?.originFileObj
-        ? URL.createObjectURL(uploadedFile.originFileObj)
-        : undefined);
+    setSubmitting(true);
 
-    // собираем доменную сущность расхода в нужном формате дат и полей
-    const newExpense: ExpenseReceipt = {
-      id: `EXP-${Math.floor(100 + Math.random() * 900)}`,
-      tripId,
-      imageUrl: previewUrl,
-      extractedAmount: values.amount,
-      extractedDate: values.date.format('YYYY-MM-DD'),
-      category: values.category,
-      description: values.description?.trim() || 'Расход по командировке',
-      isConfirmed: true,
-    };
+    try {
+      await onAddExpense({
+        trip_id: tripId,
+        category: values.category,
+        amount: values.amount,
+        expense_date: values.date.format('YYYY-MM-DD'),
+        receipt_url: uploadedFile?.name || null,
+        description: values.description?.trim() || 'Расход по командировке',
+      });
 
-    // передаём новый расход наверх и сбрасываем локальные состояния формы
-    onAddExpense(newExpense);
-    form.resetFields();
-    setOcrSuccess(false);
-    setFileList([]);
-    message.success('Позиция расхода добавлена в авансовый отчет');
+      // очищаем форму и прикреплённый файл только после успешного сохранения в БД
+      form.resetFields();
+      setOcrSuccess(false);
+      setFileList([]);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
-    // двухколоночная адаптивная сетка: слева загрузка чека, справа форма с валидацией
     <Row gutter={[24, 24]} style={{ marginTop: 24 }}>
-      {/* левая колонка: drag-and-drop загрузка файла и кнопка запуска ocr */}
+      {/* левая колонка: drag-and-drop загрузка чека и кнопка запуска распознавания */}
       <Col xs={24} md={10}>
         <Card
           title="Фотография чека"
           bordered={false}
           style={{ background: '#0f172a', border: '1px solid #1e293b' }}
         >
-          {/* beforeUpload={() => false} отключает автоотправку файла на сервер, оставляя его в fileList */}
+          {/* beforeUpload={() => false} отключает автоматическую загрузку по умолчанию */}
           <Upload.Dragger
             beforeUpload={() => false}
             maxCount={1}
             listType="picture"
             fileList={fileList}
-            onChange={({ fileList: nextList }) => setFileList(nextList)}
+            onChange={({ fileList: nextList }) => {
+              const trimmed = nextList.slice(-1);
+              setFileList(trimmed);
+              const latest = trimmed[0];
+              // при выборе нового файла сразу запускаем распознавание на бэкенде
+              if (latest?.originFileObj) {
+                void handleParseReceiptFile(latest);
+              } else {
+                setOcrSuccess(false);
+              }
+            }}
             style={{ background: '#0b192c', borderColor: '#334155' }}
           >
             <p className="ant-upload-drag-icon">
@@ -124,15 +209,15 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
               Нажмите или перетащите фото чека сюда
             </p>
             <p className="ant-upload-hint" style={{ color: '#94a3b8' }}>
-              Поддерживаются форматы JPG, PNG, PDF
+              Поддерживаются форматы JPG, PNG — поля заполнятся автоматически
             </p>
           </Upload.Dragger>
 
-          {/* кнопка запуска имитации распознавания */}
+          {/* кнопка ручного запуска распознавания для текущего файла */}
           <Button
             type="primary"
             icon={<ScanOutlined />}
-            onClick={handleOcrSimulation}
+            onClick={() => void handleParseReceiptFile()}
             loading={scanning}
             style={{ marginTop: 16, width: '100%' }}
           >
@@ -141,14 +226,13 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
         </Card>
       </Col>
 
-      {/* правая колонка: карточка с полями расхода и правилами валидации ant design */}
+      {/* правая колонка: форма параметров расхода с валидацией */}
       <Col xs={24} md={14}>
         <Card title="Параметры расхода (валидация)" bordered={false}>
-          {/* уведомление появляется после автозаполнения полей через ocr */}
           {ocrSuccess && (
             <Alert
               message="Данные распознаны автоматически"
-              description="Проверьте правильность извлеченной суммы и даты перед подтверждением."
+              description="Проверьте правильность извлеченной суммы, даты и категории перед сохранением."
               type="info"
               showIcon
               icon={<CheckCircleOutlined />}
@@ -156,14 +240,13 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
             />
           )}
 
-          {/* форма с дефолтной категорией FOOD и обработчиком успешной валидации */}
           <Form<ExpenseFormValues>
             form={form}
             layout="vertical"
             onFinish={handleFinish}
             initialValues={{ category: 'FOOD' }}
           >
-            {/* поле суммы: обязательное, положительное число с точностью до копеек */}
+            {/* сумма расхода */}
             <Form.Item
               name="amount"
               label="Сумма расхода (руб.)"
@@ -179,7 +262,7 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
               <InputNumber style={{ width: '100%' }} precision={2} min={0} />
             </Form.Item>
 
-            {/* поле даты чека с отображением в формате ДД.ММ.ГГГГ */}
+            {/* дата чека */}
             <Form.Item
               name="date"
               label="Дата чека"
@@ -188,7 +271,7 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
               <DatePicker style={{ width: '100%' }} format="DD.MM.YYYY" />
             </Form.Item>
 
-            {/* выбор категории расхода из доменного типа ExpenseCategory */}
+            {/* категория расхода */}
             <Form.Item
               name="category"
               label="Категория"
@@ -202,7 +285,7 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
               </Select>
             </Form.Item>
 
-            {/* необязательный комментарий с ограничением длины до 300 символов */}
+            {/* комментарий / назначение платежа */}
             <Form.Item
               name="description"
               label="Назначение платежа / Комментарий"
@@ -213,8 +296,7 @@ export const AddExpenseForm: React.FC<AddExpenseFormProps> = ({
               <Input.TextArea rows={3} />
             </Form.Item>
 
-            {/* кнопка отправки формы для добавления позиции в авансовый отчёт */}
-            <Button type="primary" htmlType="submit">
+            <Button type="primary" htmlType="submit" loading={submitting} disabled={!tripId}>
               Сохранить в отчет
             </Button>
           </Form>
